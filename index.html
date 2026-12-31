@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>猎3C Xbox 扳机震动测试</title>
+<style>
+  body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; padding: 22px 26px; background: #111; color: #eee; max-width: 920px; }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; color: #9ca3af; font-weight: 600; }
+  .hint { color: #9ca3af; font-size: 13px; line-height: 1.7; }
+  .ok { color: #4ade80; font-size: 15px; }
+  .err { color: #f87171; font-size: 15px; }
+  #padmeta { color: #9ca3af; font-size: 12px; margin-top: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { min-width: 46px; text-align: center; padding: 7px 9px; border: 1px solid #333; border-radius: 8px; background: #1a1a1a; font-size: 13px; transition: background .05s; }
+  .chip.on { background: #2563eb; border-color: #60a5fa; color: #fff; }
+  .bars { display: grid; grid-template-columns: repeat(2, minmax(200px, 1fr)); gap: 10px 26px; margin-top: 12px; }
+  .bar { height: 8px; background: #262626; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .bar > i { display: block; height: 100%; width: 0; background: #60a5fa; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { padding: 9px 14px; font-size: 13px; border-radius: 8px; border: 1px solid #3f3f46; background: #1f1f23; color: #eee; cursor: pointer; }
+  button:hover { background: #2a2a30; }
+  button.primary { background: #2563eb; border-color: #3b82f6; }
+  button.primary:hover { background: #1d4ed8; }
+  #support { margin-top: 10px; font-size: 13px; color: #cbd5e1; }
+  pre { background: #1c1c1c; padding: 12px; border-radius: 8px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.6; }
+  footer { margin-top: 26px; color: #6b7280; font-size: 12px; line-height: 1.7; }
+  a { color: #93c5fd; }
+</style>
+</head>
+<body>
+<h1>猎3C Xbox 扳机震动测试</h1>
+<p class="hint">面向 <b>8BitDo 猎户座 3C+ Xbox 有线版</b>（固件 1.02 测试）。用 <b>Edge 或 Chrome 126+</b> 打开；先按一下手柄任意键，等浏览器识别。下面的“左扳机 / 右扳机”按钮走的是 <code>trigger-rumble</code>，普通测试网站通常只发 <code>dual-rumble</code>（只驱动握把主马达）。</p>
+<p class="hint">注意：3C+ <b>无线版</b>（青春竞技版）的扳机振动与握把马达同频，不能独立测试，不适用本页面。</p>
+
+<div id="status" class="err">正在等待手柄…</div>
+<div id="padmeta"></div>
+
+<h2>按键与扳机实时状态</h2>
+<div id="buttons" class="chips"></div>
+<div class="bars">
+  <div>LT 扳机行程 <b id="ltVal">0.00</b><div class="bar"><i id="ltBar"></i></div></div>
+  <div>RT 扳机行程 <b id="rtVal">0.00</b><div class="bar"><i id="rtBar"></i></div></div>
+  <div>左摇杆 <span id="lsVal">0.00, 0.00</span></div>
+  <div>右摇杆 <span id="rsVal">0.00, 0.00</span></div>
+</div>
+<p class="hint">L4/R4/PL/PR 是手柄固件里的可映射扩展键，要先在控制器上映射成标准键（如 L3/R3）才会在这里出现；Share、Xbox、方块键、星号键不会被网页 Gamepad API 直接报告。</p>
+
+<h2>震动测试</h2>
+<div class="row">
+  <button data-vib="dual" class="primary">主马达（dual-rumble）</button>
+  <button data-vib="trigL" class="primary">左扳机（trigger-rumble）</button>
+  <button data-vib="trigR" class="primary">右扳机（trigger-rumble）</button>
+  <button data-vib="trigB" class="primary">双扳机（trigger-rumble）</button>
+  <button data-vib="all" class="primary">四马达全开</button>
+  <button data-vib="stop">停止</button>
+</div>
+<div id="support"></div>
+
+<h2>日志</h2>
+<pre id="log"></pre>
+
+<footer>
+  非官方工具，与八位堂无关。仅用于测试，不修改手柄固件或配置。<br>
+  MIT License · <a href="https://github.com/chenjk-10">chenjk-10</a>
+</footer>
+
+<script>
+const BTN_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS', 'D-pad↑', 'D-pad↓', 'D-pad←', 'D-pad→', 'Guide'];
+const chips = document.getElementById('buttons');
+BTN_NAMES.forEach((n, i) => {
+  const d = document.createElement('div');
+  d.className = 'chip';
+  d.id = 'chip' + i;
+  d.textContent = n;
+  chips.appendChild(d);
+});
+const logEl = document.getElementById('log');
+function log(...a) {
+  logEl.textContent += a.join(' ') + '\n';
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function getPad() {
+  return [...navigator.getGamepads()].find(g => g && g.connected);
+}
+function fmt(v) {
+  return (Math.round(v * 100) / 100).toFixed(2);
+}
+function tick() {
+  const g = getPad();
+  const st = document.getElementById('status');
+  const meta = document.getElementById('padmeta');
+  if (!g) {
+    st.textContent = '未检测到手柄 — 请先按一下手柄任意键（若仍不出现，请确认 Edge 是桌面版且手柄为 USB 直连）';
+    st.className = 'err';
+    meta.textContent = '';
+    for (let i = 0; i < BTN_NAMES.length; i++) document.getElementById('chip' + i).classList.remove('on');
+    requestAnimationFrame(tick);
+    return;
+  }
+  st.textContent = '已连接：' + g.id;
+  st.className = 'ok';
+  const act = g.vibrationActuator;
+  meta.textContent = 'mapping=' + g.mapping + ' | buttons=' + g.buttons.length + ' | axes=' + g.axes.length + ' | vibrationActuator=' + (act ? '有' : '无');
+  const support = document.getElementById('support');
+  if (act) {
+    const fx = act.effects || [];
+    support.textContent = 'effects: ' + JSON.stringify(fx) + (Array.isArray(fx) && fx.includes('trigger-rumble') ? '  ✅ 支持 trigger-rumble' : '  ⚠️ 未列出 trigger-rumble（仍可点按钮试）');
+  } else {
+    support.textContent = '此浏览器未暴露 vibrationActuator（请用 Edge/Chrome 桌面版）。';
+  }
+  for (let i = 0; i < BTN_NAMES.length; i++) {
+    const b = g.buttons[i];
+    document.getElementById('chip' + i).classList.toggle('on', !!(b && (b.pressed || b.value > 0.05)));
+  }
+  const lt = g.buttons[6] ? g.buttons[6].value : 0;
+  const rt = g.buttons[7] ? g.buttons[7].value : 0;
+  document.getElementById('ltVal').textContent = fmt(lt);
+  document.getElementById('rtVal').textContent = fmt(rt);
+  document.getElementById('ltBar').style.width = Math.round(lt * 100) + '%';
+  document.getElementById('rtBar').style.width = Math.round(rt * 100) + '%';
+  const ax = g.axes || [];
+  document.getElementById('lsVal').textContent = fmt(ax[0] || 0) + ', ' + fmt(ax[1] || 0);
+  document.getElementById('rsVal').textContent = fmt(ax[2] || 0) + ', ' + fmt(ax[3] || 0);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+window.addEventListener('gamepadconnected', e => log('gamepadconnected:', e.gamepad.id));
+window.addEventListener('gamepaddisconnected', e => log('gamepaddisconnected:', e.gamepad.id));
+
+function play(type, params) {
+  const g = getPad();
+  if (!g) { log('无手柄'); return; }
+  const act = g.vibrationActuator;
+  if (!act) { log('无 vibrationActuator'); return; }
+  try {
+    const p = act.playEffect(type, params);
+    if (p && p.then) {
+      log(type, JSON.stringify(params), '=> 等待结果…');
+      p.then(r => log(type, '=>', r)).catch(e => log(type, '=> ERROR', e.name, e.message));
+    } else {
+      log(type, '=> no promise');
+    }
+  } catch (e) {
+    log(type, '=> THROW', e.name, e.message);
+  }
+}
+document.querySelectorAll('button[data-vib]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const k = btn.getAttribute('data-vib');
+    if (k === 'dual') play('dual-rumble', { duration: 1200, startDelay: 0, strongMagnitude: 1, weakMagnitude: 1 });
+    if (k === 'trigL') play('trigger-rumble', { duration: 1200, startDelay: 0, strongMagnitude: 0, weakMagnitude: 0, leftTrigger: 1, rightTrigger: 0 });
+    if (k === 'trigR') play('trigger-rumble', { duration: 1200, startDelay: 0, strongMagnitude: 0, weakMagnitude: 0, leftTrigger: 0, rightTrigger: 1 });
+    if (k === 'trigB') play('trigger-rumble', { duration: 1200, startDelay: 0, strongMagnitude: 0, weakMagnitude: 0, leftTrigger: 1, rightTrigger: 1 });
+    if (k === 'all') play('trigger-rumble', { duration: 1200, startDelay: 0, strongMagnitude: 1, weakMagnitude: 1, leftTrigger: 1, rightTrigger: 1 });
+    if (k === 'stop') {
+      const g = getPad();
+      if (g && g.vibrationActuator) {
+        if (g.vibrationActuator.reset) { g.vibrationActuator.reset(); log('reset'); }
+        else { play('dual-rumble', { duration: 0, startDelay: 0, strongMagnitude: 0, weakMagnitude: 0 }); }
+      }
+    }
+  });
+});
+</script>
+</body>
+</html>
